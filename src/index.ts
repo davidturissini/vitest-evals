@@ -36,7 +36,9 @@ export type TaskResult = {
  *   toolCalls: [{ name: "calculate", arguments: { expr: "6*7" }, result: 42 }]
  * });
  */
-export type TaskFn = (input: string) => Promise<string | TaskResult>;
+export type TaskFn<TParams extends { input: string }> = (
+  params: TParams,
+) => Promise<string | TaskResult>;
 
 export type Score = {
   score: number | null;
@@ -61,7 +63,7 @@ export type ScoreFn<TOptions extends BaseScorerOptions = BaseScorerOptions> = (
  */
 export type ToEval<R = unknown> = (
   expected: any,
-  taskFn: TaskFn,
+  taskFn: TaskFn<any>,
   scoreFn: ScoreFn<any>,
   threshold?: number,
 ) => Promise<R>;
@@ -117,7 +119,7 @@ expect.extend({
   toEval: async function toEval(
     input: string,
     expected: any,
-    taskFn: TaskFn,
+    taskFn: TaskFn<any>,
     scoreFn: ScoreFn<any>,
     threshold = 1.0,
   ) {
@@ -194,7 +196,10 @@ expect.extend({
  * });
  * ```
  */
-export function describeEval(
+export function describeEval<
+  T extends { input: string },
+  Task extends TaskFn<T>,
+>(
   name: string,
   {
     data,
@@ -206,8 +211,8 @@ export function describeEval(
     // a single factuality check
     timeout = 60000,
   }: {
-    data: () => Promise<Array<{ input: string } & Record<string, any>>>;
-    task: TaskFn;
+    data: () => Promise<T[]>;
+    task: Task;
     skipIf?: () => boolean;
     scorers: ScoreFn<any>[];
     threshold?: number | null;
@@ -217,14 +222,14 @@ export function describeEval(
   return describe(name, async () => {
     const testFn = skipIf ? test.skipIf(skipIf()) : test;
     // TODO: should data just be a generator?
-    for (const { input, ...params } of await data()) {
+    for (const item of await data()) {
       testFn(
-        input,
+        item.input,
         {
           timeout,
         },
         async ({ task: testTask }) => {
-          const taskOutput = await task(input);
+          const taskOutput = await task(item);
           const output =
             typeof taskOutput === "string" ? taskOutput : taskOutput.result;
           const toolCalls =
@@ -232,7 +237,7 @@ export function describeEval(
 
           const scores = await Promise.all(
             scorers.map((scorer) => {
-              const result = scorer({ input, ...params, output, toolCalls });
+              const result = scorer({ ...item, output, toolCalls });
               if (result instanceof Promise) {
                 return result;
               }
